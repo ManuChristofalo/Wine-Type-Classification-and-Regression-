@@ -5,8 +5,9 @@
 # This module is responsible for:
 # 1. Loading and preprocessing the dataset (checking for missing values, duplicates, and data types).
 # 2. Analyzing the distribution of the target variables (type and quality), including proportional distribution.
-# 3. Generating a complete correlation matrix to identify relationships between chemical properties and quality.
-# 4. Creating boxplots to visualize the distribution of chemical properties across different qualities.
+# 3. Removing extreme outliers using a conservative IQR approach to preserve rare, high/low quality profiles.
+# 4. Generating a complete correlation matrix to identify relationships between chemical properties and quality.
+# 5. Creating boxplots to visualize the distribution of chemical properties across different qualities.
 # ================================================================================================================
 
 import os
@@ -30,7 +31,7 @@ def carregar_dados(caminho_arquivo):
     """Carrega o dataset e exibe as informações iniciais."""
 
     print("\n--- 1. Carregando o Dataset ------------------------------")
-    df=pd.read_csv(caminho_arquivo)
+    df = pd.read_csv(caminho_arquivo)
     
     # Visão geral do dataset
     print(f"Dimensões do dataset: {df.shape[0]} linhas e {df.shape[1]} colunas.\n")
@@ -42,7 +43,7 @@ def carregar_dados(caminho_arquivo):
     print(f"Linhas duplicadas: {df.duplicated().sum()}")
     
     # Remover duplicatas se existirem
-    df=df.drop_duplicates().reset_index(drop=True)
+    df = df.drop_duplicates().reset_index(drop=True)
     print("\nRemovendo possíveis duplicatas...")
     print(f"Dimensões após remover duplicatas: {df.shape[0]} linhas e {df.shape[1]} colunas.")
     return df
@@ -55,7 +56,7 @@ def analise_distribuicao_alvos(df):
 
     print("\n\n--- 2. Analisando Variáveis Alvo ------------------------------")
     
-    fig, axes=plt.subplots(1, 3, figsize=(18, 5))
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
     
     # Distribuição do Tipo de Vinho (Type)
     sns.countplot(data=df, x='type', ax=axes[0], palette=['#800020', '#F3E5AB'])
@@ -70,7 +71,7 @@ def analise_distribuicao_alvos(df):
     axes[1].set_ylabel('Contagem Absoluta')
 
     # Distribuição da Qualidade (Quality) - Proporcional: cada qualidade em seu respectivo tipo
-    prop_df=df.groupby('type')['quality'].value_counts(normalize=True).rename('proportion').reset_index()
+    prop_df = df.groupby('type')['quality'].value_counts(normalize=True).rename('proportion').reset_index()
     prop_df['proportion'] *= 100 # Convertendo para porcentagem
     
     sns.barplot(data=prop_df, x='quality', y='proportion', hue='type', ax=axes[2], palette=['#800020', '#F3E5AB'])
@@ -83,45 +84,116 @@ def analise_distribuicao_alvos(df):
     plt.show()
 
 
-    
-# --- 3. Matriz de Correlação ---------------------------------------------------------------------
-def matriz_de_correlacao(df):
-    """Gera a matriz de correlação completa para as variáveis numéricas."""
 
-    print("\n--- 3. Matriz de Correlação ------------------------------")
+# --- 3. Remoção Adequada de Outliers (IQR) -------------------------------------------------------
+def remover_outliers_iqr(df, fator=2.5):
+    """
+    Remove outliers utilizando o método do Intervalo Interquartil (IQR).
+    Utiliza um fator de 2.5 (em vez do padrão 1.5) para proteger as amostras de qualidades
+    extremas (3, 4, 8, 9), cujas características diferem legitimamente da média.
+    """
+    print("\n--- 3. Remoção de Outliers Extremos ------------------------------")
+    df_limpo = df.copy()
+    
+    # Seleciona apenas as características químicas numéricas (ignora o alvo 'quality' e não numéricos)
+    features_quimicas = df_limpo.select_dtypes(include=[np.number]).columns.drop(['quality'], errors='ignore')
+    
+    # Criação de uma máscara booleana global iniciada como True
+    mascara_global = pd.Series(True, index=df_limpo.index)
+    
+    for col in features_quimicas:
+        Q1 = df_limpo[col].quantile(0.25)
+        Q3 = df_limpo[col].quantile(0.75)
+        IQR = Q3 - Q1
+        
+        limite_inferior = Q1 - fator * IQR
+        limite_superior = Q3 + fator * IQR
+        
+        # Atualiza a máscara mantendo apenas registros dentro dos limites aceitáveis
+        mascara_global = mascara_global & (df_limpo[col] >= limite_inferior) & (df_limpo[col] <= limite_superior)
+        
+    df_filtrado = df_limpo[mascara_global].reset_index(drop=True)
+    total_removidos = df.shape[0] - df_filtrado.shape[0]
+    
+    print(f"Fator IQR aplicado: {fator}")
+    print(f"Registros eliminados (anomalias severas): {total_removidos}")
+    print(f"Dimensões finais após a limpeza: {df_filtrado.shape[0]} linhas e {df_filtrado.shape[1]} colunas.")
+    
+    return df_filtrado
+
+
+
+# --- 4. Análise de Correlações (Química vs Química e Química vs Qualidade) -----------------------
+def matriz_de_correlacao(df):
+    """
+    Gera duas visualizações:
+    1. Matriz de correlação apenas entre as características químicas.
+    2. Gráfico de barras ordenado mostrando a correlação direta com a Qualidade.
+    """
+    print("\n--- 4. Análise de Correlações ------------------------------")
+    
+    # Seleciona apenas colunas numéricas
+    df_numeric = df.select_dtypes(include=[np.number])
+    
+    # =====================================================================
+    # PARTE A: Matriz entre as Variáveis Químicas (Excluindo a Qualidade)
+    # =====================================================================
+    features_quimicas = df_numeric.drop(columns=['quality'], errors='ignore')
+    corr_quimica = features_quimicas.corr()
     
     plt.figure(figsize=(12, 10))
-
-    # Seleciona apenas colunas numéricas
-    df_numeric=df.select_dtypes(include=[np.number])
-    corr=df_numeric.corr()
-    
-    # Matriz de correlação
-    sns.heatmap(corr, annot=True, fmt=".2f", cmap='coolwarm', 
+    sns.heatmap(corr_quimica, annot=True, fmt=".2f", cmap='coolwarm', 
                 vmin=-1, vmax=1, square=True, linewidths=.5, cbar_kws={"shrink": .8})
     
-    # Plot do gráfico e salvamento
-    plt.title('Matriz de Correlação das Variáveis Químicas', fontsize=16)
-    plt.savefig('graphics/02_matriz_correlacao.png', bbox_inches='tight', dpi=300)
+    plt.title('Matriz de Correlação: Interações Químicas', fontsize=16)
+    plt.savefig('graphics/02A_matriz_quimica.png', bbox_inches='tight', dpi=300)
     plt.show()
     
-    # Destacando as correlações mais fortes (positivas e negativas)
+    # =====================================================================
+    # PARTE B: Correlação direta das Variáveis com a Qualidade
+    # =====================================================================
+    # Calcula a correlação de tudo e isola apenas a coluna 'quality'
+    corr_total = df_numeric.corr()
+    corr_com_qualidade = corr_total['quality'].drop('quality').sort_values(ascending=False)
+    
+    plt.figure(figsize=(10, 6))
+    
+    # Cria uma paleta de cores condicional (verde para positivo, vermelho para negativo)
+    cores = ['#2ca02c' if valor > 0 else '#d62728' for valor in corr_com_qualidade.values]
+    
+    sns.barplot(x=corr_com_qualidade.values, y=corr_com_qualidade.index, palette=cores)
+    
+    # Ajustes estéticos do gráfico de barras
+    plt.axvline(x=0, color='black', linewidth=1)
+    plt.title('Impacto das Variáveis na Qualidade do Vinho', fontsize=16)
+    plt.xlabel('Coeficiente de Correlação (Pearson)')
+    plt.ylabel('Variáveis Químicas')
+    plt.xlim(-1, 1) # Mantém a escala de correlação padrão
+    
+    # Adicionando os rótulos de dados nas barras
+    for i, valor in enumerate(corr_com_qualidade.values):
+        alinhamento = 'left' if valor > 0 else 'right'
+        margem = 0.02 if valor > 0 else -0.02
+        plt.text(valor + margem, i, f"{valor:.2f}", va='center', ha=alinhamento, color='black')
+        
+    plt.savefig('graphics/02B_correlacao_qualidade.png', bbox_inches='tight', dpi=300)
+    plt.show()
+    
     print("Principais Correlações com a Qualidade:")
-    print(corr['quality'].sort_values(ascending=False)[1:4]) # Top 3 positivas
-    print(corr['quality'].sort_values(ascending=True)[:3])   # Top 3 negativas
+    print(corr_com_qualidade.head(3)) # Top 3 positivas
+    print(corr_com_qualidade.tail(3)) # Top 3 negativas
 
 
-
-# --- 4. Análise de Outliers e Dispersão ----------------------------------------------------------
+# --- 5. Análise de Outliers e Dispersão (Pós-Limpeza) --------------------------------------------
 def analise_outliers_boxplots(df):
-    """Gera boxplots para identificar outliers e entender a dispersão por qualidade."""
+    """Gera boxplots para visualizar o comportamento das variáveis após tratamento."""
 
-    print("\n--- 4. Análise de Boxplots (Dispersão e Outliers) ------------------------------")
+    print("\n--- 5. Análise de Boxplots (Pós-Limpeza) ------------------------------")
     
-    features=['alcohol', 'density', 'pH', 'fixed acidity', 'volatile acidity', 'sulphates']
+    features = ['alcohol', 'density', 'pH', 'fixed acidity', 'volatile acidity', 'sulphates']
     
-    fig, axes=plt.subplots(2, 3, figsize=(18, 10))
-    axes=axes.flatten()
+    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
+    axes = axes.flatten()
     
     for i, feature in enumerate(features):
         if feature in df.columns:
@@ -142,7 +214,13 @@ if __name__ == "__main__":
     print("========================= E T A P A  1:  E D A ==========================")
     print("Iniciando Pipeline...\n")
     
-    df_wine=carregar_dados('wine_quality_merged.csv')
+    # Carregamento e análise da distribuição original do alvo
+    df_wine = carregar_dados('wine_quality_merged.csv')
     analise_distribuicao_alvos(df_wine)
-    matriz_de_correlacao(df_wine)
-    analise_outliers_boxplots(df_wine)
+    
+    # Filtragem de outliers executada estritamente antes dos mapas estatísticos
+    df_wine_clean = remover_outliers_iqr(df_wine, fator=2.5)
+    
+    # Geração dos gráficos com dados limpos
+    matriz_de_correlacao(df_wine_clean)
+    analise_outliers_boxplots(df_wine_clean)

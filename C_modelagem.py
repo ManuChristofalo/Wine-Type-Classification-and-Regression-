@@ -86,7 +86,7 @@ if __name__ == "__main__":
     try:
         df_preprocessed = pd.read_csv('wine_preprocessed_pca.csv')
         datasets = preparar_datasets_tarefas(df_preprocessed)
-        print("\nEtapa 3 executada com sucesso de forma independente!")
+        print("\nEtapa 3 executada com sucesso!")
 
     except FileNotFoundError:
         print("Erro: Arquivo 'wine_preprocessed_pca.csv' não encontrado. Rode a Etapa 2 primeiro.")
